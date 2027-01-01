@@ -972,6 +972,71 @@ async def test_medication_summary_names_the_product_from_the_public_item() -> No
     assert unnamed.item_name == "가나다"
 
 
+# Function Name: test_medication_summary_request_reads_text_behind_table_markup
+# Description:
+# - Requires the 2,000-character limit to count readable text, so that a dosing row which table
+#   styles push past 2,000 raw characters still reaches the AI request.
+# Parameters:
+# - None.
+# Returns:
+# - None.
+@pytest.mark.anyio
+async def test_medication_summary_request_reads_text_behind_table_markup() -> None:
+    client = FakeGeminiClient({"use_method": "usage"})
+    cell = (
+        '<td style="border-color:#000000; height:19.48pt; vertical-align:middle; '
+        'width:122.08pt"> <p style="text-align:center">{}</p> </td>'
+    )
+    table = "".join(
+        f"<tr> {cell.format(clearance)} {cell.format(dose)} </tr>"
+        for clearance, dose in (
+            ("크레아티닌 청소율(mL/min)", "유지용량"),
+            ("50～80", "용량조절 할 필요 없음"),
+            ("20～49", "48시간마다 750mg"),
+            ("10～19", "48시간마다 500mg"),
+            ("&lt;10", "투여하지 않는다"),
+            ("혈액투석 환자", "투석 후 750mg"),
+            ("복막투석 환자", "투석 후 500mg"),
+        )
+    )
+    document = (
+        '<DOC title="용법용량" type="UD"><SECTION title=""><ARTICLE title="2. 신장애 환자">'
+        f'<PARAGRAPH tagName="table"><![CDATA[<tbody>{table}</tbody>]]></PARAGRAPH>'
+        "</ARTICLE></SECTION></DOC>"
+    )
+    assert document.index("투석 후 500mg") > 2000
+
+    await MedicationSummaryGenerator(ai_client=client).summarize_advanced_item(
+        "가나다정", _advanced_item(UD_DOC_DATA=document),
+    )
+
+    prompt = client.calls[0]["contents"]
+    assert "2. 신장애 환자" in prompt
+    assert "<10" in prompt
+    assert "투석 후 500mg" in prompt
+    assert "<td" not in prompt
+
+
+# Function Name: test_medication_summary_request_keeps_documents_the_reader_rejects
+# Description:
+# - Requires a document the catalog reader rejects, such as one with an image, to reach the AI
+#   request as it is instead of being reported as missing.
+# Parameters:
+# - None.
+# Returns:
+# - None.
+@pytest.mark.anyio
+async def test_medication_summary_request_keeps_documents_the_reader_rejects() -> None:
+    client = FakeGeminiClient({"use_method": "usage"})
+    document = '<DOC><PARAGRAPH><![CDATA[1일 1회 1정 <img src="a.png">]]></PARAGRAPH></DOC>'
+
+    await MedicationSummaryGenerator(ai_client=client).summarize_advanced_item(
+        "가나다정", _advanced_item(UD_DOC_DATA=document),
+    )
+
+    assert document in client.calls[0]["contents"]
+
+
 # Class Name: _ManualClock
 # Role: Monotonic clock double that a test advances by hand to cross the cache cool-down.
 # Responsibilities:

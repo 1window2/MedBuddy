@@ -18,6 +18,7 @@ from boundaries.public_drug_api_boundary import (
 from core.config import settings
 from entities.medication_detail_entity import MedicationDetail
 from entities.medication_lookup_result import MedicationLookupResult
+from services.catalog_document_text import read_catalog_document
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +61,19 @@ def read_medication_detail_text(value: Any, default: str = MISSING_DETAIL_TEXT) 
 
     text = str(value).strip()
     return text if text else default
+
+
+# Function Name: _read_document_excerpt
+# Description:
+# - Takes the first 2,000 characters of an approval document's readable text, so that XML tags
+#   and table styles do not use up the limit. A document the catalog reader rejects is cut as is.
+# Parameters:
+# - document (Any): Raw approval document from the public API or the local approval DB.
+# Returns:
+# - Document text for the summary prompt, or the missing-detail text when there is none.
+def _read_document_excerpt(document: Any) -> str:
+    raw_text = read_medication_detail_text(document)
+    return (read_catalog_document(raw_text) or raw_text)[:2000]
 
 
 # Class Name: MedicationSummaryGenerator
@@ -116,9 +130,9 @@ class MedicationSummaryGenerator:
         advanced_item: dict[str, Any],
     ) -> MedicationDetail:
         actual_item_name = read_public_item_name(advanced_item) or drug_name
-        raw_efficacy = read_medication_detail_text(advanced_item.get("EE_DOC_DATA"))[:2000]
-        raw_usage = read_medication_detail_text(advanced_item.get("UD_DOC_DATA"))[:2000]
-        raw_warning = read_medication_detail_text(advanced_item.get("NB_DOC_DATA"))[:2000]
+        raw_efficacy = _read_document_excerpt(advanced_item.get("EE_DOC_DATA"))
+        raw_usage = _read_document_excerpt(advanced_item.get("UD_DOC_DATA"))
+        raw_warning = _read_document_excerpt(advanced_item.get("NB_DOC_DATA"))
 
         prompt = f"""
         당신은 복약 정보를 환자에게 설명하는 AI 약사입니다.
